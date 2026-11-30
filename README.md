@@ -82,6 +82,16 @@ Status mapping (not case-sensitive):
 - **Moved to wash:** the row becomes `חפיפה`, with column C emptied.
 - **Moved to display:** the wig's row is removed from `סטטוס פאות`, including any drawer information.
 
+## Scan log
+
+Every wig number that is looked up (typed or scanned, found or not) is added as a row to the **`Scan Log`** tab of the Storage Management sheet (A = wig number, B = time). It is meant for cross-checking a stocktake: `=UNIQUE(A:A)` gives the wigs scanned.
+
+- It is done by a small Google Apps Script web app, `apps-script/Code.gs`, installed in the Storage Management spreadsheet (Extensions → Apps Script → Deploy → Web app, run as the owner, access "Anyone"). The script only accepts a number made of digits.
+- The web app's address goes in the `LOG_URL` constant at the top of the `<script>` block in `index.html`. If `LOG_URL` is empty, logging is off.
+- Scans are first put in a queue in the phone's browser and removed only after they were sent. A scan made without signal is sent when the connection comes back, so it is not lost. (If the browser's storage is cleared before that, the waiting scans are lost.)
+- The app cannot read the script's reply, so "sent" means the request left the phone. To check the script itself, open its web address in a browser: it should say "Wig scan log is running".
+- Boost is not involved. Logging cannot affect the wig moves.
+
 ## Setup requirements
 
 - **The sheet must be shared as "Anyone with the link → Viewer."** The app fetches it anonymously from the browser.

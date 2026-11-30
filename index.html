@@ -156,6 +156,46 @@ const TO_DISPLAY_GID = '1';          // tab "לתצוגה"         — A: S/N, B
 const BIN_GID       = '759975009';   // tab "Bin List"       — A: drawer (bin) the wig should be in, B: S/N
 const WEBHOOK       = 'https://hook.integrator.boost.space/99xaelrc8ix1v3iu6tg6uw53ndwm7267';
 
+// Scan log: every wig number looked up (typed or scanned) is sent to a small Google Apps Script web app
+// (apps-script/Code.gs), which adds one row to the "Scan Log" tab. Leave empty to switch logging off.
+const LOG_URL = 'https://script.google.com/macros/s/AKfycbw2rndSwpzyWSIB_-Dj-sXEUdS3u3mrFVzs8aprvNxr8xBJRlFroUbwVu2IOVlCGtrS/exec';
+
+// Scans are put in a queue on the phone first and removed only after they were sent, so a scan made without
+// signal is sent later instead of being lost. (The browser cannot read the script's reply, so "sent" means
+// the request left the phone; a request that fails to leave stays in the queue.)
+const QUEUE_KEY = 'wigScanQueue';
+let flushingScans = false;
+
+function loadScanQueue() {
+  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (e) { return []; }
+}
+function saveScanQueue(q) {
+  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-5000))); } catch (e) { /* storage unavailable: still tried below */ }
+}
+async function flushScanQueue() {
+  if (!LOG_URL || flushingScans) return;
+  flushingScans = true;
+  try {
+    let q = loadScanQueue();
+    while (q.length) {
+      try {
+        // text/plain + no-cors = a "simple" request, so the browser sends it without a preflight
+        await fetch(LOG_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(q[0]) });
+      } catch (e) { break; }          // no connection: keep the rest for next time
+      q = loadScanQueue(); q.shift(); saveScanQueue(q);
+    }
+  } finally { flushingScans = false; }
+}
+function logScan(id) {
+  if (!LOG_URL || !id) return;
+  const q = loadScanQueue();
+  q.push({ wig_id: String(id), timestamp: new Date().toISOString() });
+  saveScanQueue(q);
+  flushScanQueue();
+}
+window.addEventListener('load', flushScanQueue);
+window.addEventListener('online', flushScanQueue);
+
 const SHEETS = [
   { name: 'Full Inventory', gid: INVENTORY_GID },
   { name: 'סטטוס פאות',     gid: WASH_GID },
@@ -261,6 +301,7 @@ async function lookup() {
   clearTimeout(resetTimer);   // don't let the previous "sent" card wipe this lookup
   const id = wigInput.value.trim();
   if (!id) { wigInput.focus(); return; }
+  logScan(id);   // every number that is looked up gets a line in the Scan Log, found or not
   window.history.replaceState({}, document.title, window.location.pathname);
 
   resultDiv.innerHTML = `<div class="loading-card"><div class="spinner"></div>טוענת נתונים...</div>`;
