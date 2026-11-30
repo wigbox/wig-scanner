@@ -204,22 +204,65 @@ const SHEETS = [
   { name: 'Bin List',       gid: BIN_GID }
 ];
 
-// Drawer names. The "which drawer" box accepts upper or lower case.
-// A typed drawer is accepted when it fits the current layout (a letter A–F and a number 1–9, for example A3)
-// OR when it is a drawer name that appears in the sheet right now (Bin List, the two lists, or a recorded
-// placement) — so names that are not migrated yet keep working, and a drawer that is removed from the sheet
-// stops being accepted without a code change.
-const DRAWER_PATTERN = /^[A-F][1-9]$/;
+// ---- Which drawers exist -------------------------------------------------------------------------
+// Defined in the "Bin Range" tab of the sheet, so a change to the layout needs no code:
+//   A3:B4  "Starting Letter" / "Ending Letter"      A5:B6  "Starting Number" / "Ending Number"
+//   A7:B40 (optional) rows labelled "Excluded bins" with a comma-separated list of drawers that do not exist
+// A drawer exists when its letter and number are inside the range (every drawer in the range counts, used or
+// not) and it is not excluded. The tab is read block by block because the sheet endpoint guesses one type per
+// column and would blank the letters if they shared a column with the numbers.
+const BIN_RANGE_GID = '1037017030';
+// Until the tab has been read (or if it cannot be read) these are used:
+let binRange = { letters: ['A', 'F'], numbers: [1, 9], excluded: new Set() };
+// While the sheet is being migrated to the new names, names that still appear in the sheet (Bin List, the lists,
+// recorded placements) are accepted too. Set to false once everything uses the new names.
+const ACCEPT_NAMES_FOUND_IN_SHEET = true;
 const knownDrawers = new Set();   // filled from the sheet on every lookup
+
 function normalizeDrawer(text) {
   return (text || '').trim().toUpperCase().replace(/[\s-]/g, '');
 }
 function isValidDrawer(text) {
   const d = normalizeDrawer(text);
-  return DRAWER_PATTERN.test(d) || knownDrawers.has(d);
+  if (binRange.excluded.has(d)) return false;
+  const m = /^([A-Z])(\d{1,2})$/.exec(d);
+  if (m && m[1] >= binRange.letters[0] && m[1] <= binRange.letters[1] &&
+      Number(m[2]) >= binRange.numbers[0] && Number(m[2]) <= binRange.numbers[1]) return true;
+  return ACCEPT_NAMES_FOUND_IN_SHEET && knownDrawers.has(d);
 }
 function rememberDrawers(rows, col) {
   rows.slice(1).forEach(r => { const d = normalizeDrawer(r[col]); if (d && d.length <= 4) knownDrawers.add(d); });
+}
+function drawerRangeText() {
+  return `אות ${binRange.letters[0]} עד ${binRange.letters[1]} ומספר ${binRange.numbers[0]} עד ${binRange.numbers[1]}`;
+}
+// Three examples taken from the range, for the hint under the box (for A–F and 1–9: A3, C5, F9)
+function drawerHint() {
+  const [l1, l2] = binRange.letters, [n1, n2] = binRange.numbers;
+  const mid = String.fromCharCode(Math.floor((l1.charCodeAt(0) + l2.charCodeAt(0)) / 2));
+  const pick = n => Math.min(Math.max(n, n1), n2);
+  return `(לדוגמה: ${l1}${pick(n1 + 2)}, ${mid}${pick(Math.floor((n1 + n2) / 2))}, ${l2}${n2})`;
+}
+// Reads the "Bin Range" tab. If it cannot be read the last good values (or the defaults) stay in use.
+async function loadBinRange() {
+  const get = async range => {
+    try {
+      const res = await fetch(csvUrl(BIN_RANGE_GID, `&headers=0&range=${range}`));
+      return res.ok ? parseCSVAll(await res.text()) : [];
+    } catch (e) { return []; }
+  };
+  const [a, b, c] = await Promise.all([get('A3:B4'), get('A5:B6'), get('A7:B40')]);
+  const next = { letters: [...binRange.letters], numbers: [...binRange.numbers], excluded: new Set() };
+  [...a, ...b, ...c].forEach(r => {
+    const label = (r[0] || '').trim().toLowerCase(), value = (r[1] || '').trim();
+    const letter = value.toUpperCase();
+    if (/starting letter/.test(label) && /^[A-Z]$/.test(letter)) next.letters[0] = letter;
+    else if (/ending letter/.test(label) && /^[A-Z]$/.test(letter)) next.letters[1] = letter;
+    else if (/starting number/.test(label) && /^\d{1,2}$/.test(value)) next.numbers[0] = Number(value);
+    else if (/ending number/.test(label) && /^\d{1,2}$/.test(value)) next.numbers[1] = Number(value);
+    else if (/exclud|לא בשימוש|not in use/.test(label)) value.split(/[,;\s]+/).map(normalizeDrawer).filter(Boolean).forEach(d => next.excluded.add(d));
+  });
+  if (next.letters[0] <= next.letters[1] && next.numbers[0] <= next.numbers[1]) binRange = next;
 }
 
 const wigInput  = document.getElementById('wigInput');
@@ -238,11 +281,11 @@ window.addEventListener('load', () => {
   }
 });
 
-function csvUrl(gid) {
+function csvUrl(gid, extra) {
   // gviz/tq is Google's public query endpoint for Sheets — unlike /export?format=csv
   // (built for the Sheets UI's own download button), this one is served with CORS
   // headers that allow cross-origin fetch() from another website.
-  return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${gid}&t=${Date.now()}`;
+  return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${gid}${extra || ''}&t=${Date.now()}`;
 }
 
 // Fetches one sheet and reports back either { rows } or { error } — never throws,
@@ -315,9 +358,10 @@ async function lookup() {
 
   resultDiv.innerHTML = `<div class="loading-card"><div class="spinner"></div>טוענת נתונים...</div>`;
 
-  const [inventoryRes, washRes, toDisplayRes, toDrawerRes, binRes] = await Promise.all(
-    SHEETS.map(s => fetchCSV(s.name, s.gid))
-  );
+  const [[inventoryRes, washRes, toDisplayRes, toDrawerRes, binRes]] = await Promise.all([
+    Promise.all(SHEETS.map(s => fetchCSV(s.name, s.gid))),
+    loadBinRange()          // which drawers exist (the "Bin Range" tab); never stops a lookup
+  ]);
 
   const failed = [inventoryRes, washRes, toDisplayRes, toDrawerRes, binRes].filter(r => r.error);
   if (failed.length) {
@@ -521,7 +565,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       html += `
       <button class="btn-confirm display" id="confirmBtn" onclick="confirmAction(${toDisplayArgs})">✓ העברתי לתצוגה</button>
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">היא הולכת למגירה — הקלידי איזו</button>
-      ${drawerPickerHtml(`'${id}','פאה במגירה','העברה לאחסון','${enc(desc)}','','${webhookCurrentLoc}',''`, '', 'באיזו מגירה הונחה הפאה? (לדוגמה: A3, C5, F9)')}
+      ${drawerPickerHtml(`'${id}','פאה במגירה','העברה לאחסון','${enc(desc)}','','${webhookCurrentLoc}',''`, '', 'באיזו מגירה הונחה הפאה? ' + drawerHint())}
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
     }
   } else if (type === 'storage') {
@@ -531,7 +575,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
     html += `
       <button class="btn-stay" onclick="reset()">✓ השאירי כמו שזה</button>
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">הפאה במגירה אחרת — עדכני מגירה</button>
-      ${drawerPickerHtml(fixArgs, '', 'באיזו מגירה הפאה נמצאת עכשיו? (לדוגמה: A3, C5, F9)', '✓ עדכני את המגירה')}
+      ${drawerPickerHtml(fixArgs, '', 'באיזו מגירה הפאה נמצאת עכשיו? ' + drawerHint(), '✓ עדכני את המגירה')}
       <button class="btn-move-subtle" id="confirmBtn" onclick="confirmAction('${id}','פאה בתצוגה','העברה לתצוגה','${encodeURIComponent(desc)}','','${webhookCurrentLoc}')">העברי לתצוגה</button>`;
   } else if (type === 'none') {
     html += `
@@ -563,7 +607,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
 function drawerPickerHtml(common, exclude, question, buttonText) {
   return `
       <div id="otherDrawerBox" class="drawer-pick" style="display:none;">
-        <label class="field-label" for="drawerSelect">${question || 'באיזו מגירה הונחה הפאה? (לדוגמה: A3, C5, F9)'}</label>
+        <label class="field-label" for="drawerSelect">${question || 'באיזו מגירה הונחה הפאה? ' + drawerHint()}</label>
         <input id="drawerSelect" type="text" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false"
                oninput="checkDrawerInput('${exclude || ''}')" />
         <div id="drawerError" class="drawer-error"></div>
@@ -584,7 +628,7 @@ function checkDrawerInput(planned) {
   const btn = document.getElementById('confirmOtherBtn');
   const value = normalizeDrawer(box.value);
   let message = '';
-  if (value.length >= 2 && !isValidDrawer(value)) message = 'מגירה לא קיימת — אות A עד F ומספר 1 עד 9';
+  if (value.length >= 2 && !isValidDrawer(value)) message = 'מגירה לא קיימת — ' + drawerRangeText();
   else if (planned && value === planned) message = 'זו המגירה המתוכננת — לחצי על "הנחתי במגירה ' + planned + '"';
   err.textContent = message;
   btn.disabled = !(isValidDrawer(value) && value !== planned);

@@ -44,7 +44,7 @@ Other moves into storage (a wig on display, or coming out of wash, with no drawe
 
 The existing fields (`wig_id`, `action`, `zoho_status`, `description`, `location`, `current_location`, `timestamp`) are unchanged.
 
-Accepted drawer codes (see `isValidDrawer` near the top of the script): anything that fits the current layout (`DRAWER_PATTERN`: a letter A–F and a number 1–9), **or** any drawer name that appears in the sheet right now (`Bin List`, the two lists, or a recorded placement). So names that have not been migrated yet keep working, and the layout is changed in one place, `DRAWER_PATTERN`.
+Which drawers exist is defined in the **`Bin Range`** tab, so a change to the layout needs no code: `A3:B4` hold "Starting Letter" and "Ending Letter", `A5:B6` hold "Starting Number" and "Ending Number" (today A–F and 1–9). Every drawer inside the range is valid, used or not. Optionally, a row labelled "Excluded bins" in `A7:B40` can list, comma separated, drawers inside the range that do not exist. A typed drawer outside the range, or excluded, is rejected, and the hint under the box (for example "A3, C5, F9") is made from the range. Keep the four range cells where they are: the tab is read block by block (a Google limit: the sheet endpoint guesses one type per column, so letters and numbers cannot be read together). If the tab cannot be read, the last good values are used. While the sheet is still being migrated to new names, names that still appear in the sheet (Bin List, the two lists, recorded placements) are accepted too; set `ACCEPT_NAMES_FOUND_IN_SHEET` to `false` in `index.html` once everything uses the new names.
 
 On "in storage, no change" cards the app also shows the drawer the wig **should** be in (from `Bin List`) and, when known, the drawer it was placed in. If they differ, the card says so.
 
@@ -59,6 +59,7 @@ Google Sheet **"Storage Management"** (ID `1cexgD9BIzu-zX51FFQCuyJ-IlY0O7DlKSVjD
 | `למגירה` | 0 | A = S/N, B = action, C = drawer to move to, D = wig code, E = drawer group | Wigs pending a move **to a drawer** |
 | `לתצוגה` | 1 | A = S/N, B = action, C = drawer it is in now, D = wig code, E = drawer group | Wigs pending a move **to display** |
 | `Bin List` | 759975009 | A = drawer (bin), B = S/N | The drawer each wig should be in |
+| `Bin Range` | 1037017030 | A3:B6, see above | Which drawers exist (starting/ending letter and number) |
 
 Status mapping (not case-sensitive):
 
