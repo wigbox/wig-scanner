@@ -91,6 +91,10 @@ Every wig number that is looked up (typed or scanned, found or not) is added as 
 - Scans are first put in a queue in the phone's browser and removed only after they were sent. A scan made without signal is sent when the connection comes back, so it is not lost. (If the browser's storage is cleared before that, the waiting scans are lost.)
 - The app cannot read the script's reply, so "sent" means the request left the phone. To check the script itself, open its web address in a browser: it should say "Wig scan log is running".
 - Boost is not involved. Logging cannot affect the wig moves.
+- **The tab can be hidden** (right-click the tab → Hide sheet). The script still writes to it. To see it again: View → Hidden sheets. **Do not rename or delete it:** the script finds it by the name `Scan Log`, and if it is missing it creates a new empty one, so the old rows would stop being updated.
+- **Setting it up again** (for example in another spreadsheet): open the spreadsheet → Extensions → Apps Script, paste `apps-script/Code.gs`, then Deploy → New deployment → type "Web app", Execute as **Me**, Who has access **Anyone**. Authorize it with your Google account (Google warns the script is unverified, which is normal for your own script: Advanced → Go to project → Allow). Copy the web app address (it ends in `/exec`) into `LOG_URL` in `index.html`. Optionally run `makeLogTab` once from the editor to create the tab straight away.
+- **Changing the script later:** use Deploy → Manage deployments → edit the existing deployment → New version. The address stays the same. A brand-new deployment gets a new address, and `LOG_URL` would have to be updated.
+- **The address is public**, like the Boost webhook. The script only accepts a number made of digits, so a stray request cannot write anything else.
 
 ## Setup requirements
 
