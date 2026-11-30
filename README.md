@@ -28,7 +28,7 @@ No backend and no build step. It is one HTML file that reads a Google Sheet live
 
 The list says which drawer (e.g. `A2`). The card shows **"הנחתי במגירה A2"**. One tap if it went there.
 
-If it was put somewhere else, tap **"הונחה במגירה אחרת"**, type the drawer (a letter A–O and a number 1–7, for example `A3`, upper or lower case) and confirm. A code that isn't a real drawer is rejected and the confirm button stays disabled. The webhook then carries both drawers:
+If it was put somewhere else, tap **"הונחה במגירה אחרת"**, type the drawer (a letter A–F and a number 1–9, for example `A3`, upper or lower case) and confirm. A code that isn't a real drawer is rejected and the confirm button stays disabled. The webhook then carries both drawers:
 
 | Webhook field | Example | Meaning |
 |---|---|---|
@@ -44,7 +44,7 @@ Other moves into storage (a wig on display, or coming out of wash, with no drawe
 
 The existing fields (`wig_id`, `action`, `zoho_status`, `description`, `location`, `current_location`, `timestamp`) are unchanged.
 
-The accepted drawer codes are defined by the `isValidDrawer` function near the top of the script (letters A–O, numbers 1–7).
+Accepted drawer codes (see `isValidDrawer` near the top of the script): anything that fits the current layout (`DRAWER_PATTERN`: a letter A–F and a number 1–9), **or** any drawer name that appears in the sheet right now (`Bin List`, the two lists, or a recorded placement). So names that have not been migrated yet keep working, and the layout is changed in one place, `DRAWER_PATTERN`.
 
 On "in storage, no change" cards the app also shows the drawer the wig **should** be in (from `Bin List`) and, when known, the drawer it was placed in. If they differ, the card says so.
 

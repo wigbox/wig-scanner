@@ -204,13 +204,22 @@ const SHEETS = [
   { name: 'Bin List',       gid: BIN_GID }
 ];
 
-// A drawer code is a letter A–O followed by a number 1–7 (for example A3).
-// The "which drawer" box accepts upper or lower case; anything else is rejected.
+// Drawer names. The "which drawer" box accepts upper or lower case.
+// A typed drawer is accepted when it fits the current layout (a letter A–F and a number 1–9, for example A3)
+// OR when it is a drawer name that appears in the sheet right now (Bin List, the two lists, or a recorded
+// placement) — so names that are not migrated yet keep working, and a drawer that is removed from the sheet
+// stops being accepted without a code change.
+const DRAWER_PATTERN = /^[A-F][1-9]$/;
+const knownDrawers = new Set();   // filled from the sheet on every lookup
 function normalizeDrawer(text) {
   return (text || '').trim().toUpperCase().replace(/[\s-]/g, '');
 }
 function isValidDrawer(text) {
-  return /^[A-O][1-7]$/.test(normalizeDrawer(text));
+  const d = normalizeDrawer(text);
+  return DRAWER_PATTERN.test(d) || knownDrawers.has(d);
+}
+function rememberDrawers(rows, col) {
+  rows.slice(1).forEach(r => { const d = normalizeDrawer(r[col]); if (d && d.length <= 4) knownDrawers.add(d); });
 }
 
 const wigInput  = document.getElementById('wigInput');
@@ -321,6 +330,13 @@ async function lookup() {
   const toDisplayRows  = toDisplayRes.rows;
   const toDrawerRows   = toDrawerRes.rows;
   const binRows        = binRes.rows;
+
+  // Which drawer names exist right now (see isValidDrawer)
+  knownDrawers.clear();
+  rememberDrawers(binRows, 0);        // Bin List: drawer
+  rememberDrawers(toDrawerRows, 2);   // למגירה: drawer to move to
+  rememberDrawers(toDisplayRows, 2);  // לתצוגה: drawer it is in now
+  rememberDrawers(washRows, 2);       // סטטוס פאות: drawer it was placed in
 
   try {
     // 1. Full Inventory (col A = S/N, col B = status, col C = location)
@@ -505,7 +521,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       html += `
       <button class="btn-confirm display" id="confirmBtn" onclick="confirmAction(${toDisplayArgs})">✓ העברתי לתצוגה</button>
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">היא הולכת למגירה — הקלידי איזו</button>
-      ${drawerPickerHtml(`'${id}','פאה במגירה','העברה לאחסון','${enc(desc)}','','${webhookCurrentLoc}',''`, '', 'באיזו מגירה הונחה הפאה? (לדוגמה: A3, F5, O7)')}
+      ${drawerPickerHtml(`'${id}','פאה במגירה','העברה לאחסון','${enc(desc)}','','${webhookCurrentLoc}',''`, '', 'באיזו מגירה הונחה הפאה? (לדוגמה: A3, C5, F9)')}
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
     }
   } else if (type === 'storage') {
@@ -515,7 +531,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
     html += `
       <button class="btn-stay" onclick="reset()">✓ השאירי כמו שזה</button>
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">הפאה במגירה אחרת — עדכני מגירה</button>
-      ${drawerPickerHtml(fixArgs, '', 'באיזו מגירה הפאה נמצאת עכשיו? (לדוגמה: A3, F5, O7)', '✓ עדכני את המגירה')}
+      ${drawerPickerHtml(fixArgs, '', 'באיזו מגירה הפאה נמצאת עכשיו? (לדוגמה: A3, C5, F9)', '✓ עדכני את המגירה')}
       <button class="btn-move-subtle" id="confirmBtn" onclick="confirmAction('${id}','פאה בתצוגה','העברה לתצוגה','${encodeURIComponent(desc)}','','${webhookCurrentLoc}')">העברי לתצוגה</button>`;
   } else if (type === 'none') {
     html += `
@@ -547,7 +563,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
 function drawerPickerHtml(common, exclude, question, buttonText) {
   return `
       <div id="otherDrawerBox" class="drawer-pick" style="display:none;">
-        <label class="field-label" for="drawerSelect">${question || 'באיזו מגירה הונחה הפאה? (לדוגמה: A3, F5, O7)'}</label>
+        <label class="field-label" for="drawerSelect">${question || 'באיזו מגירה הונחה הפאה? (לדוגמה: A3, C5, F9)'}</label>
         <input id="drawerSelect" type="text" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false"
                oninput="checkDrawerInput('${exclude || ''}')" />
         <div id="drawerError" class="drawer-error"></div>
@@ -561,14 +577,14 @@ function showOtherDrawer() {
   document.getElementById('drawerSelect').focus();
 }
 
-// Enables the confirm button only for a real drawer code (letter A–O + number 1–7)
+// Enables the confirm button only for a real drawer code (fits A–F + 1–9, or is a name that exists in the sheet right now)
 function checkDrawerInput(planned) {
   const box = document.getElementById('drawerSelect');
   const err = document.getElementById('drawerError');
   const btn = document.getElementById('confirmOtherBtn');
   const value = normalizeDrawer(box.value);
   let message = '';
-  if (value.length >= 2 && !isValidDrawer(value)) message = 'מגירה לא קיימת — אות A עד O ומספר 1 עד 7';
+  if (value.length >= 2 && !isValidDrawer(value)) message = 'מגירה לא קיימת — אות A עד F ומספר 1 עד 9';
   else if (planned && value === planned) message = 'זו המגירה המתוכננת — לחצי על "הנחתי במגירה ' + planned + '"';
   err.textContent = message;
   btn.disabled = !(isValidDrawer(value) && value !== planned);
