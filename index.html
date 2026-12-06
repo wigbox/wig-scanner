@@ -98,6 +98,9 @@
   .drawer-error { min-height: 18px; margin: 6px 0; font-size: 12px; color: #A32D2D; }
   .drawer-pick input { width: 100%; font-family: 'Heebo', sans-serif; font-size: 22px; font-weight: 500; text-transform: uppercase; text-align: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); }
   .drawer-pick select { width: 100%; font-family: 'Heebo', sans-serif; font-size: 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); }
+  .wig-banner { text-align: center; margin-bottom: 14px; padding: 8px 10px; background: rgba(0,0,0,0.07); border-radius: 12px; }
+  .wig-banner .lbl { display: block; font-size: 12px; color: rgba(0,0,0,0.55); }
+  .wig-banner .num { display: block; font-size: 36px; font-weight: 700; letter-spacing: 0.04em; direction: ltr; line-height: 1.2; }
   .loading-card { width: 100%; max-width: 440px; padding: 2rem; text-align: center; color: var(--text-secondary); font-size: 14px; }
   .spinner { width: 24px; height: 24px; border: 2px solid rgba(0,0,0,0.12); border-top-color: var(--text-primary); border-radius: 50%; animation: spin 0.7s linear infinite; margin: 0 auto 12px; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -220,6 +223,13 @@ let binRange = { letters: ['A', 'F'], numbers: [1, 9], excluded: new Set() };
 // recorded placements) are accepted too. Set to false once everything uses the new names.
 const ACCEPT_NAMES_FOUND_IN_SHEET = true;
 const knownDrawers = new Set();   // filled from the sheet on every lookup
+
+// The wig number, large, at the top of every card, so it is always clear which wig the card is about
+// (the search box is cleared after a lookup, ready for the next one).
+function wigBanner(id) {
+  return `<div class="wig-banner"><span class="lbl">מספר פאה</span><span class="num">${id}</span></div>`;
+}
+let lastLookupId = '';   // for the "try again" button, now that the box is cleared
 
 function normalizeDrawer(text) {
   return (text || '').trim().toUpperCase().replace(/[\s-]/g, '');
@@ -351,14 +361,16 @@ function getMasterStatus(masterStatus) {
   return { type: 'sold', label: 'יצאה מהמלאי' };
 }
 
-async function lookup() {
+async function lookup(idArg) {
   clearTimeout(resetTimer);   // don't let the previous "sent" card wipe this lookup
-  const id = wigInput.value.trim();
+  const id = String(idArg || wigInput.value).trim();
   if (!id) { wigInput.focus(); return; }
+  lastLookupId = id;
+  wigInput.value = '';   // empty box = ready for the next wig; the number stays on the card
   logScan(id);   // every number that is looked up gets a line in the Scan Log, found or not
   window.history.replaceState({}, document.title, window.location.pathname);
 
-  resultDiv.innerHTML = `<div class="loading-card"><div class="spinner"></div>טוענת נתונים...</div>`;
+  resultDiv.innerHTML = `<div class="loading-card">${wigBanner(id)}<div class="spinner"></div>טוענת נתונים...</div>`;
 
   const [[inventoryRes, washRes, toDisplayRes, toDrawerRes, binRes, displayPlanRes]] = await Promise.all([
     Promise.all(SHEETS.map(s => fetchCSV(s.name, s.gid))),
@@ -391,9 +403,9 @@ async function lookup() {
     if (!masterMatch) {
       resultDiv.innerHTML = `
         <div class="result-card c-error">
+          ${wigBanner(id)}
           <span class="status-badge">לא נמצאה</span>
           <div class="result-action">פאה לא נמצאת במערכת</div>
-          <div class="detail-row"><span class="dk">מזהה פאה</span><span class="dv">${id}</span></div>
           <button class="btn-skip" onclick="reset()" style="margin-top:14px;">← סריקה הבאה</button>
         </div>`;
       return;
@@ -510,11 +522,12 @@ function showLoadError(failed) {
     </div>`).join('');
   resultDiv.innerHTML = `
     <div class="result-card c-error">
+      ${lastLookupId ? wigBanner(lastLookupId) : ''}
       <span class="status-badge">שגיאה</span>
       <div class="result-action">לא ניתן לטעון נתונים</div>
       <div class="detail-row"><span class="dk">בדקי הרשאות שיתוף בגיליון (Anyone with the link)</span><span class="dv"></span></div>
       ${items}
-      <button class="btn-skip" onclick="lookup()" style="margin-top:14px;">↻ נסי שוב</button>
+      <button class="btn-skip" onclick="lookup(lastLookupId)" style="margin-top:14px;">↻ נסי שוב</button>
     </div>`;
 }
 
@@ -543,6 +556,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
 
   let html = `
     <div class="result-card ${cls}">
+      ${wigBanner(id)}
       <span class="status-badge">${badge}</span>
       <div class="result-action">${displayTitle || mainText}</div>`;
 
@@ -558,7 +572,6 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
   (drawerRows || []).forEach(([label, value]) => {
     html += `<div class="detail-row"><span class="dk">${label}</span><span class="dv">${value}</span></div>`;
   });
-  html += `<div class="detail-row"><span class="dk">מזהה פאה</span><span class="dv">${id}</span></div>`;
 
   if (soldAndWash) {
     // Override badge to show both statuses
@@ -611,8 +624,13 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       ${drawerPickerHtml(common, plannedDrawer)}
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
   } else if (zohoVal) {
+    // A wig that is in a drawer and should go to display can also be "somewhere else": another drawer.
+    // That is a drawer correction ('עדכון מגירה', current_location 'באחסון'), which Boost already handles.
+    const otherDrawer = (isDisplay && currentLocation === 'באחסון') ? `
+      <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">היא הולכת למגירה אחרת — הקלידי איזו</button>
+      ${drawerPickerHtml(`'${id}','פאה במגירה','עדכון מגירה','${encodeURIComponent(desc)}','','${webhookCurrentLoc}',''`, '', 'באיזו מגירה הפאה נמצאת עכשיו? ' + drawerHint(), '✓ עדכני את המגירה')}` : '';
     html += `
-      <button class="btn-confirm ${confirmCls}" id="confirmBtn" onclick="confirmAction('${id}','${zohoVal}','${mainText}','${encodeURIComponent(desc)}','${encodeURIComponent(helperLoc || '')}','${webhookCurrentLoc}','','','','${isDisplay ? encodeURIComponent(wallText || '') : ''}')">✓ אישור — ביצעתי את הפעולה</button>
+      <button class="btn-confirm ${confirmCls}" id="confirmBtn" onclick="confirmAction('${id}','${zohoVal}','${mainText}','${encodeURIComponent(desc)}','${encodeURIComponent(helperLoc || '')}','${webhookCurrentLoc}','','','','${isDisplay ? encodeURIComponent(wallText || '') : ''}')">✓ אישור — ביצעתי את הפעולה</button>${otherDrawer}
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
   } else {
     html += `<button class="btn-skip" onclick="reset()" style="margin-top:14px;">← סריקה הבאה</button>`;
@@ -699,9 +717,9 @@ async function confirmAction(wigId, zohoValue, action, descEnc, locEnc, currentL
       ? `<div class="detail-row"><span class="dk">מקום בתצוגה</span><span class="dv">${placeText}</span></div>` : '';
     resultDiv.innerHTML = `
       <div class="result-card c-success" style="text-align:center;">
+        ${wigBanner(wigId)}
         <span class="status-badge">נשלח · נרשם בהצלחה</span>
         <div class="result-action" style="font-size:26px;">✓ ${where || 'הפעולה נרשמה'}</div>
-        <div class="detail-row"><span class="dk">מזהה פאה</span><span class="dv">${wigId}</span></div>
         ${plannedNote}
         ${placeNote}
         <button class="btn-skip" onclick="reset()" style="margin-top:14px;">← סריקה הבאה</button>
