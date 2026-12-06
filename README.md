@@ -36,7 +36,9 @@ If it was put somewhere else, tap **"הונחה במגירה אחרת"**, type t
 | `actual_drawer` | `A3` | The drawer it was really put in (same as planned when it went where asked) |
 | `drawer_changed` | `true` | `true` only when they differ |
 
-**Coming out of wash.** The card says what is expected. A wig with a drawer in `Bin List` shows "אחרי החפיפה: להעביר למגירה X" (one tap, or type the drawer it really went to). A wig with no drawer in `Bin List` shows "אחרי החפיפה: להעביר לתצוגה", with a second option to type a drawer if it goes into one. (The rule "no drawer in `Bin List` means display" matches how the sheet is built today: the 70 wigs meant for display are all absent from `Bin List`.)
+**Display places.** Wigs that belong on display have a wall number and a wall section name in `Ideal Display List` (one section name per wall; nothing finer than that). The app shows it as "אמורה להיות בתצוגה: קיר 7 — Brown HL Wavy 12-14\"" on a wig's card, as "להעביר לתצוגה — קיר 7" on a move to display, and in the confirmation after the move. If that tab cannot be read the cards just show no wall. (A few wigs show "קיר 0": that is what the tab says for the Ponyclip section.)
+
+**Coming out of wash.** The card says what is expected. The card says where the plan sends it: a drawer in `Ideal Bin List` shows "אחרי החפיפה: להעביר למגירה X" (one tap, or type the drawer it really went to); a wall in `Ideal Display List` shows "אחרי החפיפה: להעביר לתצוגה — קיר N" (with a second option to type a drawer instead); a wig that is in neither shows "אחרי החפיפה: אין מקום מתוכנן" with both choices equal.
 
 **Correcting a drawer.** On the "in storage, no change" card, **"הפאה במגירה אחרת — עדכני מגירה"** lets you type the drawer the wig is really in (for example after it was put in the wrong one). It sends `action` = `עדכון מגירה` with `current_location` = `באחסון`, and the Boost scenario's "update row" route accepts that word and rewrites column C. If the wig has no row in `סטטוס פאות`, nothing is updated.
 
@@ -58,7 +60,8 @@ Google Sheet **"Storage Management"** (ID `1cexgD9BIzu-zX51FFQCuyJ-IlY0O7DlKSVjD
 | `סטטוס פאות` | 2057793530 | A = S/N, B = `מגירה` / `חפיפה`, C = drawer it was placed in | Wash status, and the drawer a wig was placed in |
 | `למגירה` | 0 | A = S/N, B = action, C = drawer to move to, D = wig code, E = drawer group | Wigs pending a move **to a drawer** |
 | `לתצוגה` | 1 | A = S/N, B = action, C = drawer it is in now, D = wig code, E = drawer group | Wigs pending a move **to display** |
-| `Bin List` | 759975009 | A = drawer (bin), B = S/N | The drawer each wig should be in |
+| `Ideal Bin List` (was `Bin List`) | 759975009 | A = drawer (bin), B = S/N | The drawer each wig should be in |
+| `Ideal Display List` | 1672461510 | A = wall #, B = S/N, D = wall section | The wall (and section name) each wig should be on, when it belongs on display |
 | `Bin Range` | 1037017030 | A3:B6, see above | Which drawers exist (starting/ending letter and number) |
 
 Status mapping (not case-sensitive):

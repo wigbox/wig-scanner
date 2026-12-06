@@ -153,7 +153,8 @@ const INVENTORY_GID = '210643961';   // tab "Full Inventory"  — A: S/N, B: Sta
 const WASH_GID      = '2057793530';  // tab "סטטוס פאות"      — A: S/N, B: Location (מגירה / חפיפה)
 const TO_DRAWER_GID = '0';           // tab "למגירה"         — A: S/N, B: action, C: drawer to move to, D: wig code, E: drawer group
 const TO_DISPLAY_GID = '1';          // tab "לתצוגה"         — A: S/N, B: action, C: drawer it is in now, D: wig code, E: drawer group
-const BIN_GID       = '759975009';   // tab "Bin List"       — A: drawer (bin) the wig should be in, B: S/N
+const BIN_GID       = '759975009';   // tab "Ideal Bin List" — A: drawer (bin) the wig should be in, B: S/N
+const DISPLAY_PLAN_GID = '1672461510'; // tab "Ideal Display List" — A: wall #, B: S/N, C: location now, D: wall section
 const WEBHOOK       = 'https://hook.integrator.boost.space/99xaelrc8ix1v3iu6tg6uw53ndwm7267';
 
 // Scan log: every wig number looked up (typed or scanned) is sent to a small Google Apps Script web app
@@ -201,7 +202,8 @@ const SHEETS = [
   { name: 'סטטוס פאות',     gid: WASH_GID },
   { name: 'לתצוגה',         gid: TO_DISPLAY_GID },
   { name: 'למגירה',         gid: TO_DRAWER_GID },
-  { name: 'Bin List',       gid: BIN_GID }
+  { name: 'Bin List',       gid: BIN_GID },
+  { name: 'Ideal Display List', gid: DISPLAY_PLAN_GID }   // optional: if it cannot be read, cards just show no wall
 ];
 
 // ---- Which drawers exist -------------------------------------------------------------------------
@@ -358,7 +360,7 @@ async function lookup() {
 
   resultDiv.innerHTML = `<div class="loading-card"><div class="spinner"></div>טוענת נתונים...</div>`;
 
-  const [[inventoryRes, washRes, toDisplayRes, toDrawerRes, binRes]] = await Promise.all([
+  const [[inventoryRes, washRes, toDisplayRes, toDrawerRes, binRes, displayPlanRes]] = await Promise.all([
     Promise.all(SHEETS.map(s => fetchCSV(s.name, s.gid))),
     loadBinRange()          // which drawers exist (the "Bin Range" tab); never stops a lookup
   ]);
@@ -374,6 +376,7 @@ async function lookup() {
   const toDisplayRows  = toDisplayRes.rows;
   const toDrawerRows   = toDrawerRes.rows;
   const binRows        = binRes.rows;
+  const displayPlanRows = displayPlanRes.error ? [] : displayPlanRes.rows;   // where each wig should be on display
 
   // Which drawer names exist right now (see isValidDrawer)
   knownDrawers.clear();
@@ -411,6 +414,13 @@ async function lookup() {
     let drawerRows = [];
     let placedDrawer = '';   // where Boost recorded it (col C of סטטוס פאות), if anywhere
     if (shouldBeIn) drawerRows.push(['אמורה להיות במגירה', shouldBeIn]);
+
+    // Ideal Display List (A = wall #, B = S/N, D = wall section): where this wig SHOULD be on display
+    const wallMatch = displayPlanRows.slice(1).find(r => r[1] && r[1].trim() === id);
+    const plannedWall = wallMatch ? (wallMatch[0] || '').trim() : '';
+    const wallSection = wallMatch ? (wallMatch[3] || '').trim() : '';
+    const wallText = plannedWall ? `קיר ${plannedWall}${wallSection ? ' — ' + wallSection : ''}` : '';
+    if (wallText) drawerRows.push(['אמורה להיות בתצוגה', wallText]);
     if (washMatch && (washMatch[1] || '').trim() === 'מגירה') {
       const placedD = (washMatch[2] || '').trim();
       placedDrawer = placedD;
@@ -451,8 +461,11 @@ async function lookup() {
       // Which drawer is it in now? The list says; otherwise where Boost recorded it; otherwise where it should be.
       const listDrawer = (displayMatch[2] || '').trim();
       const nowDrawer = [listDrawer, placedDrawer, shouldBeIn].map(normalizeDrawer).find(isValidDrawer) || '';
+      const toDisplayRowsInfo = [];
+      if (!nowDrawer) toDisplayRowsInfo.push(['נמצאת עכשיו במגירה', 'לא ידועה']);
+      if (wallText) toDisplayRowsInfo.push(['מקום בתצוגה', wallText]);
       showResult(id, 'action', 'העברה לתצוגה', currentLocation, desc, 'פאה בתצוגה', nowDrawer, false, currentLocation, 'נמצאת עכשיו במגירה', '',
-        nowDrawer ? null : [['נמצאת עכשיו במגירה', 'לא ידועה']], 'להעביר לתצוגה');
+        toDisplayRowsInfo, plannedWall ? `להעביר לתצוגה — קיר ${plannedWall}` : 'להעביר לתצוגה', wallText);
     } else if (drawerMatch && !listLagDrawer) {
       const desc = (drawerMatch[3] || '').trim();
       const loc  = (drawerMatch[2] || '').trim() || shouldBeIn;
@@ -466,13 +479,17 @@ async function lookup() {
     } else {
       // No action needed — show current location
       const noActionText = locType === 'wash' ? 'בחפיפה' : 'אין שינוי נדרש';
-      // Out of wash: say where it goes. A drawer in Bin List -> that drawer; no drawer in Bin List -> display.
-      let washTitle;
+      // Out of wash: say where it goes, from the plan: a drawer in Ideal Bin List, else a wall in Ideal Display List, else no plan.
+      let washTitle, washMode;
       if (locType === 'wash') {
-        washTitle = shouldBeIn ? `אחרי החפיפה: להעביר למגירה ${shouldBeIn}` : 'אחרי החפיפה: להעביר לתצוגה';
-        if (!shouldBeIn) drawerRows.push(['לאן?', 'לתצוגה — אין לפאה מגירה בטבלת המגירות']);
+        if (shouldBeIn)    { washTitle = `אחרי החפיפה: להעביר למגירה ${shouldBeIn}`;        washMode = 'drawer'; }
+        else if (wallText) { washTitle = `אחרי החפיפה: להעביר לתצוגה — קיר ${plannedWall}`; washMode = 'display'; }
+        else {
+          washTitle = 'אחרי החפיפה: אין מקום מתוכנן'; washMode = 'unplanned';
+          drawerRows.push(['לאן?', 'לא נמצא מקום מתוכנן בטבלאות — בחרי תצוגה או מגירה']);
+        }
       }
-      showResult(id, locType === 'wash' ? 'wash' : locType === 'storage' ? 'storage' : 'none', noActionText, currentLocation, '', null, null, false, '', '', shouldBeIn, drawerRows, washTitle);
+      showResult(id, locType === 'wash' ? 'wash' : locType === 'storage' ? 'storage' : 'none', noActionText, currentLocation, '', null, null, false, '', '', shouldBeIn, drawerRows, washTitle, wallText, washMode);
     }
 
   } catch(e) {
@@ -504,7 +521,9 @@ function showLoadError(failed) {
 // plannedDrawer: only for "move to a drawer" cards — the drawer the list asked for.
 // drawerRows: only for "no change" cards — [label, value] pairs: the drawer it should be in, and where it was placed.
 // displayTitle: the heading shown on the card. `mainText` is also what is sent to Boost as `action`, so it cannot be reworded.
-function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLoc, soldAndWash, webhookCurrentLoc, locLabel, plannedDrawer, drawerRows, displayTitle) {
+// wallText: where it should be on display ("קיר 7 — section"), shown in the confirmation after a move to display.
+// washMode: 'drawer' | 'display' | 'unplanned' — what the plan says for a wig coming out of wash.
+function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLoc, soldAndWash, webhookCurrentLoc, locLabel, plannedDrawer, drawerRows, displayTitle, wallText, washMode) {
   locLabel = locLabel || 'מגירה';
   webhookCurrentLoc = webhookCurrentLoc || currentLocation || '';
   const cls = `c-${type}`;
@@ -519,6 +538,8 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
   const badge = badges[type] || '';
   const isDisplay = zohoVal === 'פאה בתצוגה';
   const confirmCls = isDisplay ? 'display' : '';
+  // The call for "it is now on display": same words for Boost as always, plus the wall to show in the confirmation
+  const dispCall = btn => `confirmAction('${id}','פאה בתצוגה','העברה לתצוגה','${encodeURIComponent(desc)}','','${webhookCurrentLoc}','','','${btn || ''}','${encodeURIComponent(wallText || '')}')`;
 
   let html = `
     <div class="result-card ${cls}">
@@ -552,19 +573,18 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
     //   it has none               -> display (or type a drawer if it goes into one instead)
     // 'העברה לתצוגה' / 'העברה לאחסון' with current_location 'בחפיפה' are the words Boost routes on — do not reword.
     const enc = encodeURIComponent;
-    const toDisplayArgs = `'${id}','פאה בתצוגה','העברה לתצוגה','${enc(desc)}','','${webhookCurrentLoc}'`;
     if (plannedDrawer) {
       const toDrawerArgs = `'${id}','פאה במגירה','העברה לאחסון','${enc(desc)}','','${webhookCurrentLoc}','${enc(plannedDrawer)}'`;
       html += `
       <button class="btn-confirm" id="confirmBtn" onclick="confirmAction(${toDrawerArgs},'${enc(plannedDrawer)}')">✓ הנחתי במגירה ${plannedDrawer}</button>
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">הונחה במגירה אחרת</button>
       ${drawerPickerHtml(toDrawerArgs, plannedDrawer)}
-      <button class="btn-move-subtle" id="confirmBtn2" onclick="confirmAction(${toDisplayArgs},'','','confirmBtn2')">היא הולכת לתצוגה במקום</button>
+      <button class="btn-move-subtle" id="confirmBtn2" onclick="${dispCall('confirmBtn2')}">היא הולכת לתצוגה במקום</button>
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
     } else {
       html += `
-      <button class="btn-confirm display" id="confirmBtn" onclick="confirmAction(${toDisplayArgs})">✓ העברתי לתצוגה</button>
-      <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">היא הולכת למגירה — הקלידי איזו</button>
+      <button class="btn-confirm display" id="confirmBtn" onclick="${dispCall('confirmBtn')}">✓ העברתי לתצוגה</button>
+      <button class="${washMode === 'unplanned' ? 'btn-confirm' : 'btn-move-subtle'}" id="otherDrawerLink"${washMode === 'unplanned' ? ' style="margin-top:8px;"' : ''} onclick="showOtherDrawer()">${washMode === 'unplanned' ? '✓ הנחתי במגירה — הקלידי איזו' : 'היא הולכת למגירה — הקלידי איזו'}</button>
       ${drawerPickerHtml(`'${id}','פאה במגירה','העברה לאחסון','${enc(desc)}','','${webhookCurrentLoc}',''`, '', 'באיזו מגירה הונחה הפאה? ' + drawerHint())}
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
     }
@@ -576,7 +596,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       <button class="btn-stay" onclick="reset()">✓ השאירי כמו שזה</button>
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">הפאה במגירה אחרת — עדכני מגירה</button>
       ${drawerPickerHtml(fixArgs, '', 'באיזו מגירה הפאה נמצאת עכשיו? ' + drawerHint(), '✓ עדכני את המגירה')}
-      <button class="btn-move-subtle" id="confirmBtn" onclick="confirmAction('${id}','פאה בתצוגה','העברה לתצוגה','${encodeURIComponent(desc)}','','${webhookCurrentLoc}')">העברי לתצוגה</button>`;
+      <button class="btn-move-subtle" id="confirmBtn" onclick="${dispCall('confirmBtn')}">העברי לתצוגה</button>`;
   } else if (type === 'none') {
     html += `
       <button class="btn-stay" onclick="reset()">✓ השאירי כמו שזה</button>
@@ -592,7 +612,7 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
   } else if (zohoVal) {
     html += `
-      <button class="btn-confirm ${confirmCls}" id="confirmBtn" onclick="confirmAction('${id}','${zohoVal}','${mainText}','${encodeURIComponent(desc)}','${encodeURIComponent(helperLoc || '')}','${webhookCurrentLoc}')">✓ אישור — ביצעתי את הפעולה</button>
+      <button class="btn-confirm ${confirmCls}" id="confirmBtn" onclick="confirmAction('${id}','${zohoVal}','${mainText}','${encodeURIComponent(desc)}','${encodeURIComponent(helperLoc || '')}','${webhookCurrentLoc}','','','','${isDisplay ? encodeURIComponent(wallText || '') : ''}')">✓ אישור — ביצעתי את הפעולה</button>
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
   } else {
     html += `<button class="btn-skip" onclick="reset()" style="margin-top:14px;">← סריקה הבאה</button>`;
@@ -644,12 +664,14 @@ function confirmOtherDrawer(wigId, zohoValue, action, descEnc, locEnc, currentLo
 let resetTimer = null;   // auto-clears the "sent" card; cancelled as soon as a new wig is looked up
 
 // plannedEnc / actualEnc: only for "move to a drawer" — the drawer the list asked for and the drawer it was really put in.
-async function confirmAction(wigId, zohoValue, action, descEnc, locEnc, currentLoc, plannedEnc, actualEnc, btnId) {
+// placeEnc: only for moves to display — the wall it belongs on, shown in the confirmation (not sent to Boost).
+async function confirmAction(wigId, zohoValue, action, descEnc, locEnc, currentLoc, plannedEnc, actualEnc, btnId, placeEnc) {
   const btn  = document.getElementById(btnId || 'confirmBtn');
   const desc = decodeURIComponent(descEnc);
   const loc  = decodeURIComponent(locEnc);
   const plannedDrawer = plannedEnc ? decodeURIComponent(plannedEnc) : '';
   const actualDrawer  = actualEnc ? decodeURIComponent(actualEnc) : '';
+  const placeText     = placeEnc ? decodeURIComponent(placeEnc) : '';
   const originalLabel = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'שולחת...';
@@ -673,12 +695,15 @@ async function confirmAction(wigId, zohoValue, action, descEnc, locEnc, currentL
     else if (zohoValue === 'פאה במגירה') where = 'הפאה הועברה לאחסון';
     const plannedNote = (plannedDrawer && actualDrawer && plannedDrawer !== actualDrawer)
       ? `<div class="detail-row"><span class="dk">מגירה מתוכננת</span><span class="dv">${plannedDrawer}</span></div>` : '';
+    const placeNote = (!actualDrawer && zohoValue === 'פאה בתצוגה' && action !== 'מחיקת סטטוס חפיפה' && placeText)
+      ? `<div class="detail-row"><span class="dk">מקום בתצוגה</span><span class="dv">${placeText}</span></div>` : '';
     resultDiv.innerHTML = `
       <div class="result-card c-success" style="text-align:center;">
         <span class="status-badge">נשלח · נרשם בהצלחה</span>
         <div class="result-action" style="font-size:26px;">✓ ${where || 'הפעולה נרשמה'}</div>
         <div class="detail-row"><span class="dk">מזהה פאה</span><span class="dv">${wigId}</span></div>
         ${plannedNote}
+        ${placeNote}
         <button class="btn-skip" onclick="reset()" style="margin-top:14px;">← סריקה הבאה</button>
       </div>`;
     clearTimeout(resetTimer);
