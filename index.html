@@ -116,6 +116,8 @@
   #qr-reader video { object-fit: cover; }
   .scan-hint { color: rgba(255,255,255,0.7); text-align: center; font-size: 13px; padding: 12px 16px 20px; }
   .scan-error { color: #ffb3b3; text-align: center; font-size: 13px; padding: 0 16px 16px; }
+  .scan-cam { color: rgba(255,255,255,0.55); text-align: center; font-size: 11px; padding: 6px 16px 0; direction: ltr; }
+  .scan-switch { margin: 8px auto 0; display: block; background: rgba(255,255,255,0.15); border: none; color: #fff; border-radius: 20px; padding: 8px 18px; font-family: 'Heebo', sans-serif; font-size: 14px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -145,6 +147,8 @@
     <button class="scan-close" onclick="closeScanner()">✕</button>
   </div>
   <div id="qr-reader"></div>
+  <div class="scan-cam" id="scanCamLabel"></div>
+  <button class="scan-switch" id="scanSwitchBtn" style="display:none;" onclick="switchCamera()">🔄 החלפת מצלמה</button>
   <div class="scan-error" id="scanError"></div>
   <div class="scan-hint">כווני את המצלמה לברקוד של הפאה</div>
 </div>
@@ -741,14 +745,117 @@ function reset() {
 }
 
 // ---- Barcode scanning ----
+// Some phones (rugged ones especially) have several rear cameras: the main one plus wide / macro / night-vision ones.
+// Asking only for "the rear camera" can hand the page one of the extra ones, which shows a black picture.
+// So the app lists the cameras, puts the main rear one first, switches by itself if the picture is black,
+// remembers the camera that worked on this phone, and has a "switch camera" button. The name of the camera
+// in use is shown under the picture (useful when testing a new kind of phone).
 let html5QrCode = null;
 let scannerRunning = false;
+let cameras = [];             // [{ id, label }], best first
+let cameraIndex = 0;          // which one is showing
+let cameraToken = 0;          // cancels the "is the picture black?" check when the camera changes or the scanner closes
+let autoSwitchCount = 0;      // automatic switches since the scanner was opened (so it never loops)
+const CAMERA_KEY = 'wigCameraId';   // the camera that worked on this phone
+const CAM_CHECK_MS = 1500;          // how long to wait before looking at the picture, and between looks
+const CAM_CHECKS = 3;               // how many looks before deciding the picture is black
+
+// Back cameras first; names that look like an extra camera (wide, macro, infrared, night...) go after the main ones.
+function sortCameras(list) {
+  const isBack  = c => /back|rear|environment|world/i.test(c.label || '');
+  const isExtra = c => /ultra|wide|macro|depth|tele|thermal|infra|\bir\b|night|mono/i.test(c.label || '');
+  const rank = c => (isBack(c) ? 0 : 2) + (isExtra(c) ? 1 : 0);
+  return list.map((c, i) => ({ id: c.id, label: c.label || '', i })).sort((a, b) => rank(a) - rank(b) || a.i - b.i);
+}
+
+// true = black picture, false = there is a picture, null = cannot tell (yet)
+function pictureIsBlack() {
+  try {
+    const v = document.querySelector('#qr-reader video');
+    if (!v || !v.videoWidth) return null;
+    const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, 0, 0, 24, 24);
+    const d = g.getImageData(0, 0, 24, 24).data;
+    let max = 0;
+    for (let i = 0; i < d.length; i += 4) max = Math.max(max, d[i], d[i + 1], d[i + 2]);
+    return max < 12;
+  } catch (e) { return null; }
+}
+
+function showCameraInfo() {
+  const cam = cameras[cameraIndex];
+  document.getElementById('scanCamLabel').textContent = cam
+    ? `מצלמה ${cameraIndex + 1} מתוך ${cameras.length}: ${cam.label || cam.id}`
+    : 'מצלמה אחורית (ברירת מחדל)';
+  document.getElementById('scanSwitchBtn').style.display = cameras.length > 1 ? 'block' : 'none';
+}
+
+async function startCamera() {
+  const token = ++cameraToken;
+  const cam = cameras[cameraIndex];
+  await html5QrCode.start(
+    cam ? cam.id : { facingMode: 'environment' },
+    { fps: 10, qrbox: { width: 260, height: 160 } },
+    onScanSuccess,
+    () => {} // ignore per-frame "not found" errors
+  );
+  scannerRunning = true;
+  showCameraInfo();
+  watchPicture(token);
+}
+
+// Look at the picture a few times; if it stays black, try the next camera (once round, never forever)
+async function watchPicture(token) {
+  let last = null;
+  for (let n = 0; n < CAM_CHECKS; n++) {
+    await new Promise(r => setTimeout(r, CAM_CHECK_MS));
+    if (token !== cameraToken || !scannerRunning) return;          // switched or closed meanwhile
+    last = pictureIsBlack();
+    if (last === false) {                                           // a real picture: remember this camera
+      const cam = cameras[cameraIndex];
+      if (cam) { try { localStorage.setItem(CAMERA_KEY, cam.id); } catch (e) {} }
+      return;
+    }
+  }
+  if (last !== true) return;     // could not tell (no picture size yet / the browser would not let us look): leave it alone
+  if (token !== cameraToken || !scannerRunning) return;
+  const errEl = document.getElementById('scanError');
+  if (cameras.length > 1 && autoSwitchCount < cameras.length - 1) {
+    autoSwitchCount++;
+    errEl.textContent = 'התמונה שחורה — עוברת למצלמה הבאה...';
+    cameraIndex = (cameraIndex + 1) % cameras.length;
+    await restartCamera();
+    if (token !== cameraToken) errEl.textContent = '';
+  } else {
+    errEl.textContent = 'התמונה נשארת שחורה — נסי "החלפת מצלמה", ובדקי שאין כיסוי על העדשה';
+  }
+}
+
+async function restartCamera() {
+  const errEl = document.getElementById('scanError');
+  try { if (scannerRunning) await html5QrCode.stop(); } catch (e) {}
+  scannerRunning = false;
+  try { await startCamera(); }
+  catch (e) { errEl.textContent = 'לא ניתן להפעיל את המצלמה הזו — נסי "החלפת מצלמה"'; showCameraInfo(); }
+}
+
+async function switchCamera() {
+  if (cameras.length < 2) return;
+  document.getElementById('scanError').textContent = '';
+  cameraIndex = (cameraIndex + 1) % cameras.length;
+  autoSwitchCount = cameras.length;     // the person chose: no more automatic switching
+  try { localStorage.setItem(CAMERA_KEY, cameras[cameraIndex].id); } catch (e) {}
+  await restartCamera();
+}
 
 async function openScanner() {
   const overlay = document.getElementById('scanOverlay');
   const errEl = document.getElementById('scanError');
   errEl.textContent = '';
+  document.getElementById('scanCamLabel').textContent = '';
   overlay.classList.remove('hidden');
+  autoSwitchCount = 0;
 
   if (typeof Html5Qrcode === 'undefined') {
     errEl.textContent = 'ספריית הסריקה לא נטענה — בדקי חיבור לאינטרנט ונסי שוב';
@@ -757,21 +864,34 @@ async function openScanner() {
 
   try {
     html5QrCode = new Html5Qrcode('qr-reader');
-    const config = { fps: 10, qrbox: { width: 260, height: 160 } };
-    await html5QrCode.start(
-      { facingMode: 'environment' },
-      config,
-      onScanSuccess,
-      () => {} // ignore per-frame "not found" errors
-    );
-    scannerRunning = true;
+    let list = [];
+    try { list = await Html5Qrcode.getCameras(); } catch (e) { list = []; }
+    cameras = sortCameras(list || []);
+    let remembered = '';
+    try { remembered = localStorage.getItem(CAMERA_KEY) || ''; } catch (e) {}
+    const found = cameras.findIndex(c => c.id === remembered);
+    cameraIndex = found >= 0 ? found : 0;
+    if (found >= 0) autoSwitchCount = cameras.length;   // it worked here before: do not second-guess it
+    // If a camera cannot even start, try the next one before giving up
+    let started = false, lastError = null;
+    for (let tries = 0; tries < Math.max(cameras.length, 1) && !started; tries++) {
+      try { await startCamera(); started = true; }
+      catch (e) {
+        lastError = e;
+        if (cameras.length < 2) break;
+        cameraIndex = (cameraIndex + 1) % cameras.length;
+      }
+    }
+    if (!started) throw lastError;
   } catch (e) {
     errEl.textContent = 'לא ניתן לגשת למצלמה — ודאי שאישרת הרשאת מצלמה לדפדפן';
+    showCameraInfo();     // so the switch button is there if there is another camera to try
   }
 }
 
 async function closeScanner() {
   const overlay = document.getElementById('scanOverlay');
+  cameraToken++;                                  // stops any picture check that is still waiting
   if (html5QrCode && scannerRunning) {
     try { await html5QrCode.stop(); html5QrCode.clear(); } catch(e) {}
     scannerRunning = false;
