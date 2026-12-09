@@ -38,6 +38,8 @@ If it was put somewhere else, tap **"הונחה במגירה אחרת"**, type t
 
 **Display places.** Wigs that belong on display have a wall number and a wall section name in `Ideal Display List` (one section name per wall; nothing finer than that). The app shows it as "אמורה להיות בתצוגה: קיר 7 — Brown HL Wavy 12-14\"" on a wig's card, as "להעביר לתצוגה — קיר 7" on a move to display, and in the confirmation after the move. If that tab cannot be read the cards just show no wall. (A few wigs show "קיר 0": that is what the tab says for the Ponyclip section.)
 
+**Where to put it back.** A wig that is on neither move list is in its right place, and the card says where that is in a large box "להחזיר למקום": the drawer (where it was placed, else the planned drawer) for a wig in storage, or the wall and its section name for a wig on display. The plan rows that would point somewhere else (a wall for a wig in a drawer) are hidden on those cards.
+
 **Coming out of wash.** The card says what is expected. The card says where the plan sends it: a drawer in `Ideal Bin List` shows "אחרי החפיפה: להעביר למגירה X" (one tap, or type the drawer it really went to); a wall in `Ideal Display List` shows "אחרי החפיפה: להעביר לתצוגה — קיר N" (with a second option to type a drawer instead); a wig that is in neither shows "אחרי החפיפה: אין מקום מתוכנן" with both choices equal.
 
 **Correcting a drawer.** On the "in storage, no change" card, **"הפאה במגירה אחרת — עדכני מגירה"** lets you type the drawer the wig is really in (for example after it was put in the wrong one). It sends `action` = `עדכון מגירה` with `current_location` = `באחסון`, and the Boost scenario's "update row" route accepts that word and rewrites column C. If the wig has no row in `סטטוס פאות`, nothing is updated.

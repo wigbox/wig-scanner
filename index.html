@@ -101,6 +101,10 @@
   .wig-banner { text-align: center; margin-bottom: 14px; padding: 8px 10px; background: rgba(0,0,0,0.07); border-radius: 12px; }
   .wig-banner .lbl { display: block; font-size: 12px; color: rgba(0,0,0,0.55); }
   .wig-banner .num { display: block; font-size: 36px; font-weight: 700; letter-spacing: 0.04em; direction: ltr; line-height: 1.2; }
+  .home-box { text-align: center; margin: 0 0 14px; padding: 10px 12px; background: #fff; border: 2px solid rgba(0,0,0,0.18); border-radius: 12px; }
+  .home-box .lbl { display: block; font-size: 12px; color: rgba(0,0,0,0.55); }
+  .home-box .val { display: block; font-size: 30px; font-weight: 700; line-height: 1.25; }
+  .home-box .sub { display: block; font-size: 14px; color: rgba(0,0,0,0.65); }
   .loading-card { width: 100%; max-width: 440px; padding: 2rem; text-align: center; color: var(--text-secondary); font-size: 14px; }
   .spinner { width: 24px; height: 24px; border: 2px solid rgba(0,0,0,0.12); border-top-color: var(--text-primary); border-radius: 50%; animation: spin 0.7s linear infinite; margin: 0 auto 12px; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -505,7 +509,27 @@ async function lookup(idArg) {
           drawerRows.push(['לאן?', 'לא נמצא מקום מתוכנן בטבלאות — בחרי תצוגה או מגירה']);
         }
       }
-      showResult(id, locType === 'wash' ? 'wash' : locType === 'storage' ? 'storage' : 'none', noActionText, currentLocation, '', null, null, false, '', '', shouldBeIn, drawerRows, washTitle, wallText, washMode);
+      // A wig that is on no move list is in its right place. Say where that is, big, so that after a customer has tried
+      // it on the staff can see where to put it back: a drawer (where it was placed, else the planned drawer) when it is
+      // in storage, a wall (and its section) when it is on display.
+      let homeInfo = null, cardRows = drawerRows;
+      if (locType === 'storage') {
+        const d = placedDrawer || shouldBeIn;
+        homeInfo = d ? { value: `מגירה ${d}`, sub: '' } : { value: 'מגירה', sub: 'המגירה לא ידועה' };
+      } else if (locType === 'none') {
+        homeInfo = plannedWall !== '' ? { value: `קיר ${plannedWall}`, sub: wallSection } : { value: 'תצוגה', sub: 'הקיר לא ידוע' };
+      }
+      if (homeInfo) {
+        // The box says it, so do not also show rows that point somewhere else (wall vs drawer) or just repeat it.
+        // A drawer row stays only when it adds something: the planned drawer differs from where it was placed.
+        cardRows = drawerRows.filter(([label, value]) => {
+          if (label === 'אמורה להיות בתצוגה') return false;
+          if (label === 'אמורה להיות במגירה') return locType === 'storage' && placedDrawer !== '' && placedDrawer !== shouldBeIn;
+          if (label === 'נמצאת במגירה') return /⚠/.test(value);
+          return true;
+        });
+      }
+      showResult(id, locType === 'wash' ? 'wash' : locType === 'storage' ? 'storage' : 'none', noActionText, currentLocation, '', null, null, false, '', '', shouldBeIn, cardRows, washTitle, wallText, washMode, homeInfo);
     }
 
   } catch(e) {
@@ -540,7 +564,7 @@ function showLoadError(failed) {
 // displayTitle: the heading shown on the card. `mainText` is also what is sent to Boost as `action`, so it cannot be reworded.
 // wallText: where it should be on display ("קיר 7 — section"), shown in the confirmation after a move to display.
 // washMode: 'drawer' | 'display' | 'unplanned' — what the plan says for a wig coming out of wash.
-function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLoc, soldAndWash, webhookCurrentLoc, locLabel, plannedDrawer, drawerRows, displayTitle, wallText, washMode) {
+function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLoc, soldAndWash, webhookCurrentLoc, locLabel, plannedDrawer, drawerRows, displayTitle, wallText, washMode, homeInfo) {
   locLabel = locLabel || 'מגירה';
   webhookCurrentLoc = webhookCurrentLoc || currentLocation || '';
   const cls = `c-${type}`;
@@ -563,6 +587,10 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       ${wigBanner(id)}
       <span class="status-badge">${badge}</span>
       <div class="result-action">${displayTitle || mainText}</div>`;
+
+  if (homeInfo) {
+    html += `<div class="home-box"><span class="lbl">להחזיר למקום</span><span class="val">${homeInfo.value}</span>${homeInfo.sub ? `<span class="sub">${homeInfo.sub}</span>` : ''}</div>`;
+  }
 
   if (currentLocation) {
     html += `<div class="detail-row"><span class="dk">מיקום נוכחי</span><span class="dv">${currentLocation}</span></div>`;
