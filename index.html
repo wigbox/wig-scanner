@@ -464,7 +464,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   // typing into a box (the wig box, a drawer or wall box) is handled by that box
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-  if (!document.getElementById('scanOverlay').classList.contains('hidden')) return;   // camera scan is open
+  if (overlayOpen()) return;   // camera scan or the "right number?" pop-up is open
   const now = Date.now();
   if (/^\d$/.test(e.key)) {
     if (now - scanLastAt > SCAN_KEY_GAP_MS) scanBuf = '';   // too slow: start over (a person, or a new scan)
@@ -482,8 +482,10 @@ document.addEventListener('keydown', e => {
 // selected all the time, with the on-screen keyboard turned off (inputmode "none"), and the scanner always has
 // somewhere to type. Tapping the box turns the keyboard on, for typing a number by hand; after the lookup it goes off again.
 // The box gives way to the drawer and wall boxes, and to the camera screens, and comes back when they are done.
+// A screen on top: the camera, or the "is this the right number?" pop-up. A scan must not start a lookup underneath it.
 function overlayOpen() {
-  return !document.getElementById('scanOverlay').classList.contains('hidden');
+  return !document.getElementById('scanOverlay').classList.contains('hidden')
+      || !document.getElementById('confirmNumOverlay').classList.contains('hidden');
 }
 function keepScanFocus() {
   if (overlayOpen()) return;
@@ -615,6 +617,8 @@ function getMasterStatus(masterStatus) {
 async function lookup(idArg) {
   clearTimeout(resetTimer);   // don't let the previous "sent" card wipe this lookup
   if (!idArg) fromTaskList = false;   // typed or scanned: a normal scan, not from the task list
+  // A scanner can scan while the לביצוע tab is showing: show the scan tab, where the card appears
+  if (document.getElementById('scanPanel').classList.contains('hidden')) showTab('scan');
   const id = String(idArg || wigInput.value).trim();
   if (!id) { wigInput.focus(); return; }
   lastLookupId = id;
