@@ -111,6 +111,34 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .footer { margin-top: auto; padding-top: 2rem; font-size: 11px; color: var(--text-hint); text-align: center; }
 
+  /* Tabs: scan / task list */
+  .tabs { display: flex; gap: 6px; width: 100%; max-width: 440px; margin-bottom: 1rem; background: rgba(0,0,0,0.05); padding: 4px; border-radius: var(--radius-sm); }
+  .tab-btn { flex: 1; padding: 10px; border: none; border-radius: 8px; background: transparent; font-family: 'Heebo', sans-serif; font-size: 15px; font-weight: 500; color: var(--text-secondary); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tab-btn.active { background: var(--surface); color: var(--text-primary); font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+  .panel { width: 100%; display: flex; flex-direction: column; align-items: center; }
+  .panel.hidden { display: none; }
+  .task-section { width: 100%; max-width: 440px; margin-bottom: 1.25rem; }
+  .task-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 16px; font-weight: 700; margin: 0 4px 8px; }
+  .task-head .count { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+  .task-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; text-align: right; padding: 12px 14px; margin-bottom: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: 'Heebo', sans-serif; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .task-row:active { opacity: 0.7; }
+  .task-row .sn { font-size: 20px; font-weight: 700; direction: ltr; }
+  .task-row .code { display: block; font-size: 12px; color: var(--text-secondary); }
+  .task-row .where { font-size: 15px; font-weight: 700; white-space: nowrap; }
+  .task-row.to-display .where { color: var(--blue-text); }
+  .task-row.to-drawer .where { color: var(--amber-text); }
+  .task-row.done { opacity: 0.45; }
+  .task-row.done .where { color: var(--green-text); }
+  .task-empty { font-size: 14px; color: var(--text-hint); text-align: center; padding: 10px; }
+
+  /* "Is this the right number?" pop-up */
+  .confirm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 900; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .confirm-overlay.hidden { display: none; }
+  .confirm-box { width: 100%; max-width: 400px; background: var(--surface); border-radius: var(--radius); padding: 1.5rem; text-align: center; animation: fadeIn 0.2s ease; }
+  .confirm-box .q { font-size: 22px; font-weight: 700; margin-bottom: 10px; }
+  .confirm-box .num { font-size: 40px; font-weight: 700; direction: ltr; letter-spacing: 0.04em; }
+  .confirm-box .why { font-size: 14px; color: var(--red-text); margin: 6px 0 4px; }
+
   /* Scanner overlay */
   .scan-overlay { position: fixed; inset: 0; background: #000; z-index: 1000; display: flex; flex-direction: column; }
   .scan-overlay.hidden { display: none; }
@@ -132,6 +160,17 @@
     <p>בדיקת סטטוס ומיקום</p>
   </div>
 
+  <div class="tabs">
+    <button class="tab-btn active" id="tabScan" onclick="showTab('scan')">📷 סריקה</button>
+    <button class="tab-btn" id="tabTasks" onclick="showTab('tasks')">📋 לביצוע</button>
+  </div>
+
+  <div class="panel hidden" id="tasksPanel">
+    <button class="btn-scan" style="max-width:440px; margin:0 0 1rem;" onclick="loadTasks()">↻ רענון הרשימה</button>
+    <div id="tasksList" style="width:100%; display:flex; flex-direction:column; align-items:center;"></div>
+  </div>
+
+  <div class="panel" id="scanPanel">
   <div class="card">
     <label class="field-label">מזהה פאה</label>
     <div class="input-row">
@@ -143,7 +182,18 @@
   </div>
 
   <div id="result"></div>
+  </div>
   <div class="footer">wigbox · Extra Inventory Management</div>
+</div>
+
+<div class="confirm-overlay hidden" id="confirmNumOverlay">
+  <div class="confirm-box">
+    <div class="q">האם את בטוחה שזה מספר הפאה הנכון?</div>
+    <div class="num" id="confirmNumNum"></div>
+    <div class="why">לפי המערכת הפאה לא בחנות: <span id="confirmNumStatus"></span></div>
+    <button class="btn-confirm" onclick="answerRightNumber(true)">כן, זה המספר הנכון</button>
+    <button class="btn-skip" onclick="answerRightNumber(false)">לא — לסרוק שוב</button>
+  </div>
 </div>
 
 <div class="scan-overlay hidden" id="scanOverlay">
@@ -462,6 +512,7 @@ function getMasterStatus(masterStatus) {
 
 async function lookup(idArg) {
   clearTimeout(resetTimer);   // don't let the previous "sent" card wipe this lookup
+  if (!idArg) fromTaskList = false;   // typed or scanned: a normal scan, not from the task list
   const id = String(idArg || wigInput.value).trim();
   if (!id) { wigInput.focus(); return; }
   lastLookupId = id;
@@ -553,6 +604,7 @@ async function lookup(idArg) {
     }
 
     if (masterType !== 'instock') {
+     const showNotInStore = () => {
       // Not in stock — if it is also marked חפיפה, offer to clear the wash status
       showResult(id, masterType, masterLabel, '', '', null, null, inWash);
       // Where it was last recorded, small, for whoever checks it
@@ -576,6 +628,15 @@ async function lookup(idArg) {
       // someone checking a wig that is already on the list, not a wig found in the store.
       if ((masterStatus || '').trim().toLowerCase() !== 'inventory reserved' && entryMethod !== 'קישור')
         flagWig(id, (masterStatus || '').trim() || '(ריק)', lastPlace);
+     };
+      // A wig that is not in the store (sold, wish list, ordered...) was probably mistyped or misread: ask first.
+      // Inventory Reserved IS in the store, and a wig opened from a link is being checked on purpose: no question.
+      // Only "yes" shows the card (and adds it to "לבדיקה"); "no" goes back to scanning and records nothing more.
+      if ((masterStatus || '').trim().toLowerCase() !== 'inventory reserved' && entryMethod !== 'קישור') {
+        askRightNumber(id, masterLabel, showNotInStore);
+      } else {
+        showNotInStore();
+      }
       return;
     }
 
@@ -801,6 +862,13 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
       <button class="btn-move-subtle" id="otherDrawerLink" onclick="showOtherDrawer()">הונחה באחסון אחר</button>
       ${drawerPickerHtml(common, plannedDrawer)}
       <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
+  } else if (zohoVal === 'פאה במגירה') {
+    // Move to a drawer, but the list has no drawer for it: the bin must be typed (never save מגירה with no bin).
+    // The box is open from the start and the button stays off until a real bin is typed. `mainText` goes to Boost unchanged.
+    const common = `'${id}','${zohoVal}','${mainText}','${encodeURIComponent(desc)}','${encodeURIComponent(helperLoc || '')}','${webhookCurrentLoc}',''`;
+    html += `
+      ${drawerPickerHtml(common, '', 'באיזה אחסון הונחה הפאה? ' + drawerHint(), '✓ הנחתי באחסון שהוקלד', true)}
+      <button class="btn-skip" onclick="reset()">השאירי כמו שזה</button>`;
   } else if (zohoVal) {
     // A wig that is in a drawer and should go to display can also be "somewhere else": another drawer.
     // That is a drawer correction ('עדכון מגירה', current_location 'באחסון'), which Boost already handles.
@@ -820,9 +888,10 @@ function showResult(id, type, mainText, currentLocation, desc, zohoVal, helperLo
 
 // The hidden "which drawer?" dropdown + confirm button (shown by showOtherDrawer).
 // `common` = the first seven arguments of confirmAction, `exclude` = a drawer to leave out of the list.
-function drawerPickerHtml(common, exclude, question, buttonText) {
+// `open` = show the box straight away (used when typing a bin is the only way to confirm).
+function drawerPickerHtml(common, exclude, question, buttonText, open) {
   return `
-      <div id="otherDrawerBox" class="drawer-pick" style="display:none;">
+      <div id="otherDrawerBox" class="drawer-pick" style="display:${open ? 'block' : 'none'};">
         <label class="field-label" for="drawerSelect">${question || 'באיזה אחסון הונחה הפאה? ' + drawerHint()}</label>
         <input id="drawerSelect" type="text" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false"
                oninput="checkDrawerInput('${exclude || ''}')" />
@@ -952,6 +1021,7 @@ async function confirmAction(wigId, zohoValue, action, descEnc, locEnc, currentL
     }
     // The Apps Script applies the move to סטטוס פאות (queued like the scan log, so no signal does not lose it)
     logMove(move);
+    doneTasks.set(String(wigId), Date.now());   // the task list shows it as done until the sheet lists catch up
     // Remember where it went on display; a move into a drawer clears the wall record
     if (actualWall !== '') logWall(wigId, plannedWall, actualWall);
     else if (actualDrawer) logWall(wigId, '', '');
@@ -987,7 +1057,113 @@ async function confirmAction(wigId, zohoValue, action, descEnc, locEnc, currentL
   }
 }
 
+// ---- "Is this the right number?" pop-up (wig not in the store) ----
+let pendingNotInStore = null;
+function askRightNumber(id, label, onYes) {
+  pendingNotInStore = onYes;
+  resultDiv.innerHTML = '';
+  document.getElementById('confirmNumNum').textContent = id;
+  document.getElementById('confirmNumStatus').textContent = label;
+  document.getElementById('confirmNumOverlay').classList.remove('hidden');
+}
+function answerRightNumber(yes) {
+  document.getElementById('confirmNumOverlay').classList.add('hidden');
+  const go = pendingNotInStore;
+  pendingNotInStore = null;
+  if (yes && go) go();
+  else reset();
+}
+
+// ---- Task list tab ----
+// Shows the two move lists ("לתצוגה" and "למגירה"). Tapping a wig opens exactly the same card as scanning it, so every
+// check and every message to Boost / the Apps Script stays the same. After the card is done, the app goes back to the list.
+let fromTaskList = false;          // the card on screen was opened from the task list
+const doneTasks = new Map();       // S/N -> time it was confirmed here (the sheet lists take a minute to catch up)
+const DONE_SHOW_MS = 15 * 60 * 1000;
+
+function showTab(name) {
+  const tasks = name === 'tasks';
+  document.getElementById('tasksPanel').classList.toggle('hidden', !tasks);
+  document.getElementById('scanPanel').classList.toggle('hidden', tasks);
+  document.getElementById('tabTasks').classList.toggle('active', tasks);
+  document.getElementById('tabScan').classList.toggle('active', !tasks);
+  if (tasks) loadTasks();
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadTasks() {
+  const list = document.getElementById('tasksList');
+  list.innerHTML = `<div class="loading-card"><div class="spinner"></div>טוענת רשימת לביצוע...</div>`;
+  const [dispRes, drawRes] = await Promise.all([
+    fetchCSV('לתצוגה', TO_DISPLAY_GID),
+    fetchCSV('למגירה', TO_DRAWER_GID)
+  ]);
+  const failed = [dispRes, drawRes].filter(r => r.error);
+  if (failed.length) {
+    list.innerHTML = `
+      <div class="result-card c-error">
+        <span class="status-badge">שגיאה</span>
+        <div class="result-action">לא ניתן לטעון את הרשימה</div>
+        ${failed.map(f => `<div class="err-detail"><strong>${escapeHtml(f.name)}</strong>: ${escapeHtml(f.error)}</div>`).join('')}
+        <button class="btn-skip" onclick="loadTasks()" style="margin-top:14px;">↻ נסי שוב</button>
+      </div>`;
+    return;
+  }
+  // Rows: A = S/N, C = drawer (לתצוגה: the drawer it is in now; למגירה: the drawer to put it in), D = wig code,
+  // E = wall ("11 – Lace Brown ..."; לתצוגה: the wall it goes to; למגירה: the wall it is on now).
+  // To display is sorted by drawer (staff walk bin by bin); to drawer by wall (staff walk wall by wall).
+  const now = Date.now();
+  for (const [id, t] of doneTasks) if (now - t > DONE_SHOW_MS) doneTasks.delete(id);
+  const clean = rows => rows.slice(1).filter(r => (r[0] || '').trim() !== '')
+    .map(r => ({ id: r[0].trim(), drawer: normalizeDrawer(r[2]), code: (r[3] || '').trim(),
+                 wall: String(r[4] || '').trim().split(/\s+[–—-]\s+/)[0] }));   // keep only the wall number
+  const byKey = key => (a, b) => (a[key] || '~').localeCompare(b[key] || '~', 'en', { numeric: true }) || a.id.localeCompare(b.id, 'en', { numeric: true });
+  const toDisplay = clean(dispRes.rows).sort(byKey('drawer')), toDrawer = clean(drawRes.rows).sort(byKey('wall'));
+
+  const row = (t, kind) => {
+    const done = doneTasks.has(t.id);
+    const where = done ? '✓ בוצע'
+      : kind === 'to-display' ? (t.wall ? `← קיר ${escapeHtml(t.wall)}` : '← תצוגה')
+      : (t.drawer ? `← אחסון ${escapeHtml(t.drawer)}` : '← אחסון (לבחור)');
+    const fromPlace = kind === 'to-display' ? (t.drawer ? `מאחסון ${t.drawer}` : '') : (t.wall ? `מקיר ${t.wall}` : '');
+    const from = (fromPlace && !done) ? ` · ${escapeHtml(fromPlace)}` : '';
+    return `
+      <button class="task-row ${kind}${done ? ' done' : ''}" onclick="openTask('${escapeHtml(t.id).replace(/\\/g, '')}')">
+        <span><span class="sn">${escapeHtml(t.id)}</span><span class="code">${escapeHtml(t.code)}${from}</span></span>
+        <span class="where">${where}</span>
+      </button>`;
+  };
+  const section = (title, items, kind) => {
+    const open = items.filter(t => !doneTasks.has(t.id)).length;
+    return `
+      <div class="task-section">
+        <div class="task-head"><span>${title}</span><span class="count">${open} נשארו</span></div>
+        ${items.length ? items.map(t => row(t, kind)).join('') : '<div class="task-empty">אין מה לבצע ✓</div>'}
+      </div>`;
+  };
+  list.innerHTML = section('להעביר לתצוגה', toDisplay, 'to-display') + section('להעביר לאחסון', toDrawer, 'to-drawer')
+    + (doneTasks.size ? '<p class="hint" style="max-width:440px;">פאות שסומנו "✓ בוצע" יורדו מהרשימה כשהטבלה תתעדכן (עד כמה דקות)</p>' : '');
+}
+
+// Tap on a wig in the list = the same as scanning it
+function openTask(id) {
+  if (!/^\d+$/.test(id)) return;
+  fromTaskList = true;
+  entryMethod = 'רשימת לביצוע';
+  showTab('scan');
+  lookup(id);
+}
+
 function reset() {
+  if (fromTaskList) {          // the card was opened from the list: go back to it
+    fromTaskList = false;
+    resultDiv.innerHTML = '';
+    showTab('tasks');
+    return;
+  }
   resultDiv.innerHTML = '';
   wigInput.value = '';
   wigInput.focus();
